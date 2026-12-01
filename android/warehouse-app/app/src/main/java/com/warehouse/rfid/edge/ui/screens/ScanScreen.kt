@@ -29,6 +29,7 @@ import com.warehouse.rfid.edge.ActivityType
 import com.warehouse.rfid.edge.LookupState
 import com.warehouse.rfid.edge.ScanState
 import com.warehouse.rfid.edge.TagRow
+import com.warehouse.rfid.edge.TagStatus
 import com.warehouse.rfid.edge.ui.components.AppTopBar
 import com.warehouse.rfid.edge.ui.components.ChipTone
 import com.warehouse.rfid.edge.ui.components.PrimaryButton
@@ -54,6 +55,8 @@ data class ScanScreenState(
     val selectionModeEnabled: Boolean,
     val selectedCount: Int,
     val bulkRegisterEnabled: Boolean,
+    /** Registration mode: unsent tags that already have a catalog product assigned. */
+    val readyToRegisterCount: Int = 0,
 )
 
 class ScanScreenCallbacks(
@@ -102,12 +105,22 @@ fun ScanScreen(state: ScanScreenState, callbacks: ScanScreenCallbacks) {
                     enabled = state.scanState != ScanState.INITIALIZING && state.scanState != ScanState.SENDING,
                     modifier = Modifier.weight(1f),
                 )
-                PrimaryButton(
-                    text = "Send",
-                    onClick = callbacks.onSend,
-                    enabled = (state.scanState == ScanState.PAUSED || state.scanState == ScanState.ERROR) && state.tags.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                )
+                if (state.isRegistrationMode) {
+                    PrimaryButton(
+                        text = if (state.readyToRegisterCount > 0) "Register (${state.readyToRegisterCount})" else "Register",
+                        onClick = callbacks.onSend,
+                        enabled = (state.scanState == ScanState.PAUSED || state.scanState == ScanState.ERROR || state.scanState == ScanState.SUCCESS) &&
+                            state.readyToRegisterCount > 0,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    PrimaryButton(
+                        text = "Send",
+                        onClick = callbacks.onSend,
+                        enabled = (state.scanState == ScanState.PAUSED || state.scanState == ScanState.ERROR) && state.tags.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 if (state.scanState == ScanState.PAUSED || state.scanState == ScanState.ERROR || state.scanState == ScanState.SUCCESS) {
                     TertiaryButton(
                         text = if (state.scanState == ScanState.SUCCESS) "New" else "Clear",
@@ -139,18 +152,27 @@ fun ScanScreen(state: ScanScreenState, callbacks: ScanScreenCallbacks) {
                     Text("Select all", style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.weight(1f))
                     SecondaryButton(
-                        text = if (state.selectedCount > 0) "Bulk register (${state.selectedCount})" else "Bulk register",
+                        text = if (state.selectedCount > 0) "Assign product (${state.selectedCount})" else "Assign product",
                         onClick = callbacks.onBulkRegisterClick,
                         enabled = state.bulkRegisterEnabled,
                     )
                 }
+                Text(
+                    "Select tags (long-press or Select all) → Assign product → Register. Tap one tag to assign it alone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(Modifier.height(Spacing.sm))
 
             if (state.tags.isEmpty()) {
                 Text(
-                    "No tags scanned yet. Tap Start and bring a tag into range.",
+                    if (state.isRegistrationMode) {
+                        "No tags scanned yet. Tap Start and bring a tag into range."
+                    } else {
+                        "No registered tags found yet. Tap Start and bring registered items into range. Unregistered tags are ignored."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = Spacing.xl),
@@ -293,12 +315,16 @@ private fun TagRowItem(
                 modifier = Modifier.weight(1f),
             )
             tag.status?.let { status ->
-                val tone = when (status) {
-                    "ACCEPTED" -> ChipTone.Success
-                    "UNKNOWN_EPC" -> ChipTone.Neutral
-                    else -> ChipTone.Error
+                val (label, tone) = when (status) {
+                    TagStatus.ACCEPTED -> "Accepted" to ChipTone.Success
+                    TagStatus.REGISTERED -> "Already registered" to ChipTone.Neutral
+                    TagStatus.DUPLICATE_EPC -> "Duplicate" to ChipTone.Warning
+                    TagStatus.INVALID_EPC -> "Invalid EPC" to ChipTone.Error
+                    TagStatus.INVALID_PRODUCT -> "Invalid product" to ChipTone.Error
+                    TagStatus.UNKNOWN_EPC -> status to ChipTone.Neutral
+                    else -> status to ChipTone.Error
                 }
-                StatusChip(text = status, tone = tone)
+                StatusChip(text = label, tone = tone)
             }
         }
         Spacer(Modifier.height(Spacing.xs))
@@ -321,7 +347,7 @@ private fun TagRowItem(
                 isUnknown -> {
                     TableCell("—", Modifier.weight(SkuColumnWeight))
                     Text(
-                        "Unknown",
+                        if (canSelect) "Assign product" else "Unknown",
                         modifier = Modifier.weight(ProductColumnWeight),
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (canSelect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,

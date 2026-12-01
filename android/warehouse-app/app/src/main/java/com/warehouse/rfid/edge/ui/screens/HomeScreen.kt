@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +37,7 @@ import com.warehouse.rfid.edge.ui.components.ProportionSummary
 import com.warehouse.rfid.edge.ui.components.SecondaryButton
 import com.warehouse.rfid.edge.ui.components.ShimmerBlock
 import com.warehouse.rfid.edge.ui.components.StatCard
+import com.warehouse.rfid.edge.ui.components.TertiaryButton
 import com.warehouse.rfid.edge.ui.components.TopBarAction
 import com.warehouse.rfid.edge.ui.components.WarehouseCard
 import com.warehouse.rfid.edge.ui.theme.Spacing
@@ -55,20 +57,28 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onTagRegistration: () -> Unit,
     onRecordActivity: () -> Unit,
+    onFindProduct: () -> Unit,
     onSettings: () -> Unit,
+    userLabel: String? = null,
+    canRegister: Boolean = true,
+    onLogout: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
             AppTopBar(
                 title = "RFID Warehouse",
-                subtitle = when (uiState) {
-                    is HomeUiState.Success -> "Updated ${uiState.updatedAt}"
-                    is HomeUiState.Error -> "Unable to load stats"
-                    HomeUiState.Loading -> "Loading…"
-                },
+                subtitle = listOfNotNull(
+                    userLabel,
+                    when (uiState) {
+                        is HomeUiState.Success -> "Updated ${uiState.updatedAt}"
+                        is HomeUiState.Error -> "Unable to load stats"
+                        HomeUiState.Loading -> "Loading…"
+                    },
+                ).joinToString(" · "),
                 actions = listOf(
                     TopBarAction(Icons.Rounded.Settings, "RFID power settings", onSettings),
                     TopBarAction(Icons.Rounded.Refresh, "Refresh", onRefresh),
+                    TopBarAction(Icons.AutoMirrored.Rounded.Logout, "Log out", onLogout),
                 ),
             )
         },
@@ -89,8 +99,21 @@ fun HomeScreen(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                PrimaryButton(text = "Tag Registration", onClick = onTagRegistration, modifier = Modifier.fillMaxWidth())
+                PrimaryButton(
+                    text = "Tag Registration",
+                    onClick = onTagRegistration,
+                    enabled = canRegister,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!canRegister) {
+                    Text(
+                        "Your account is view-only, so it can't register tags.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SecondaryButton(text = "Record Activity", onClick = onRecordActivity, modifier = Modifier.fillMaxWidth())
+                TertiaryButton(text = "Find Product", onClick = onFindProduct, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -118,13 +141,13 @@ private fun HomeContent(stats: DashboardStats) {
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "Sold",
-            value = stats.sold.toString(),
+            label = "Checked out",
+            value = stats.checkedOut.toString(),
             modifier = Modifier.weight(1f),
         )
         StatCard(
-            label = "In Transit",
-            value = stats.inTransit.toString(),
+            label = "Missing",
+            value = stats.missing.toString(),
             valueColor = WarehouseTheme.extendedColors.warning,
             modifier = Modifier.weight(1f),
         )
@@ -133,14 +156,14 @@ private fun HomeContent(stats: DashboardStats) {
     WarehouseCard {
         Text("Stock by status", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(Spacing.sm))
-        if (stats.available == 0 && stats.sold == 0 && stats.inTransit == 0) {
+        if (stats.available == 0 && stats.checkedOut == 0 && stats.missing == 0) {
             ErrorState(title = "No stock data yet", message = "Register tags to see status breakdown here.")
         } else {
             ProportionSummary(
                 segments = listOf(
                     ProportionSegment("Available", stats.available, MaterialTheme.colorScheme.primary),
-                    ProportionSegment("Sold", stats.sold, MaterialTheme.colorScheme.onSurfaceVariant),
-                    ProportionSegment("In Transit", stats.inTransit, WarehouseTheme.extendedColors.warning),
+                    ProportionSegment("Checked out", stats.checkedOut, MaterialTheme.colorScheme.onSurfaceVariant),
+                    ProportionSegment("Missing", stats.missing, WarehouseTheme.extendedColors.warning),
                 ),
             )
         }
@@ -159,8 +182,8 @@ private fun HomeContent(stats: DashboardStats) {
                         location = location.location,
                         segments = listOf(
                             ProportionSegment("Available", location.available, MaterialTheme.colorScheme.primary),
-                            ProportionSegment("Sold", location.sold, MaterialTheme.colorScheme.onSurfaceVariant),
-                            ProportionSegment("In Transit", location.inTransit, WarehouseTheme.extendedColors.warning),
+                            ProportionSegment("Checked out", location.checkedOut, MaterialTheme.colorScheme.onSurfaceVariant),
+                            ProportionSegment("Missing", location.missing, WarehouseTheme.extendedColors.warning),
                         ),
                         total = location.total,
                     )
@@ -177,10 +200,10 @@ private fun HomeContent(stats: DashboardStats) {
                 headline = "Activity — last 7 days",
                 xLabels = stats.activityDays.map { it.date.takeLast(5) },
                 series = listOf(
-                    ChartSeries("Inbound", MaterialTheme.colorScheme.primary, stats.activityDays.map { it.inbound.toFloat() }),
+                    ChartSeries("Register", MaterialTheme.colorScheme.primary, stats.activityDays.map { it.inbound.toFloat() }),
                     ChartSeries("Stock opname", MaterialTheme.colorScheme.secondary, stats.activityDays.map { it.stockOpname.toFloat() }),
-                    ChartSeries("Transfer", WarehouseTheme.extendedColors.info, stats.activityDays.map { it.transfer.toFloat() }),
-                    ChartSeries("Outbound", MaterialTheme.colorScheme.outline, stats.activityDays.map { it.outbound.toFloat() }),
+                    ChartSeries("Move", WarehouseTheme.extendedColors.info, stats.activityDays.map { it.transfer.toFloat() }),
+                    ChartSeries("Other", MaterialTheme.colorScheme.outline, stats.activityDays.map { it.outbound.toFloat() }),
                 ),
             )
         }
@@ -196,6 +219,7 @@ private fun HomeScreenSuccessPreview() {
             onRefresh = {},
             onTagRegistration = {},
             onRecordActivity = {},
+            onFindProduct = {},
             onSettings = {},
         )
     }
@@ -210,6 +234,7 @@ private fun HomeScreenDarkPreview() {
             onRefresh = {},
             onTagRegistration = {},
             onRecordActivity = {},
+            onFindProduct = {},
             onSettings = {},
         )
     }
@@ -219,7 +244,7 @@ private fun HomeScreenDarkPreview() {
 @Composable
 private fun HomeScreenLoadingPreview() {
     WarehouseAppTheme {
-        HomeScreen(uiState = HomeUiState.Loading, onRefresh = {}, onTagRegistration = {}, onRecordActivity = {}, onSettings = {})
+        HomeScreen(uiState = HomeUiState.Loading, onRefresh = {}, onTagRegistration = {}, onRecordActivity = {}, onFindProduct = {}, onSettings = {})
     }
 }
 
@@ -232,6 +257,7 @@ private fun HomeScreenErrorPreview() {
             onRefresh = {},
             onTagRegistration = {},
             onRecordActivity = {},
+            onFindProduct = {},
             onSettings = {},
         )
     }
@@ -239,8 +265,8 @@ private fun HomeScreenErrorPreview() {
 
 private fun fakeStats() = DashboardStats(
     available = 128,
-    sold = 42,
-    inTransit = 7,
+    checkedOut = 42,
+    missing = 7,
     totalProducts = 177,
     activityDays = listOf(
         ActivityDayCount("09-18", 4, 1, 0, 2),
@@ -252,7 +278,7 @@ private fun fakeStats() = DashboardStats(
         ActivityDayCount("09-24", 8, 3, 0, 4),
     ),
     locationStats = listOf(
-        LocationStockStats("Rack A1", available = 60, sold = 20, inTransit = 3),
-        LocationStockStats("Rack B2", available = 68, sold = 22, inTransit = 4),
+        LocationStockStats("Rack A1", available = 60, checkedOut = 20, missing = 3),
+        LocationStockStats("Rack B2", available = 68, checkedOut = 22, missing = 4),
     ),
 )

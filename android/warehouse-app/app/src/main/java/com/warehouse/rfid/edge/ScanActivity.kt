@@ -2,8 +2,10 @@ package com.warehouse.rfid.edge
 
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.widget.Toast
@@ -19,18 +21,18 @@ import com.rscja.deviceapi.RFIDWithUHFUART
 import com.rscja.deviceapi.entity.UHFTAGInfo
 import com.rscja.deviceapi.interfaces.IUHFInventoryCallback
 import com.warehouse.rfid.edge.ui.components.ChipTone
-import com.warehouse.rfid.edge.ui.screens.BulkRegisterSheet
 import com.warehouse.rfid.edge.ui.screens.LocationPickerSheet
+import com.warehouse.rfid.edge.ui.screens.ProductPickerSheet
 import com.warehouse.rfid.edge.ui.screens.ScanScreen
 import com.warehouse.rfid.edge.ui.screens.ScanScreenCallbacks
 import com.warehouse.rfid.edge.ui.screens.ScanScreenState
 import com.warehouse.rfid.edge.ui.screens.SendNoticeUi
-import com.warehouse.rfid.edge.ui.screens.TagEditSheet
 import com.warehouse.rfid.edge.ui.theme.WarehouseAppTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 class ScanActivity : AppCompatActivity() {
 
@@ -73,8 +75,25 @@ class ScanActivity : AppCompatActivity() {
     private var selectionModeEnabled by mutableStateOf(false)
 
     private var showLocationSheet by mutableStateOf(false)
-    private var showBulkRegisterSheet by mutableStateOf(false)
-    private var editingTag by mutableStateOf<TagRow?>(null)
+
+    // ---- Registration (INBOUND) state ----
+
+    /** Who the product picker is assigning to: every selected tag, or one tapped tag. */
+    private sealed interface PickerTarget {
+        data object Selected : PickerTarget
+        data class Single(val tag: TagRow) : PickerTarget
+    }
+
+    private var pickerTarget by mutableStateOf<PickerTarget?>(null)
+    private val catalog = mutableStateListOf<CatalogProduct>()
+    private var catalogLoading by mutableStateOf(false)
+    private var catalogError by mutableStateOf<String?>(null)
+    private var isCreatingProduct by mutableStateOf(false)
+    private var createProductError by mutableStateOf<String?>(null)
+
+    // Reused across retries of the same Register tap so a lost response can't double-register; reset
+    // whenever the set of tags/products to register changes (see invalidatePendingBatch).
+    private var pendingBatchId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,19 +102,30 @@ class ScanActivity : AppCompatActivity() {
         activityType = ActivityType.valueOf(typeName)
         currentPowerDb = PowerSettings.getPower(this, activityType)
 
+        // Every activity now writes activities.user_id, so a session is required for all of them.
+        if (!AuthSession.isLoggedIn(this)) {
+            LoginActivity.signOut(this, "Please log in to continue")
+            finish()
+            return
+        }
+
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val maxAlarmVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
         audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxAlarmVolume, 0)
         tagDetectedTone = ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME)
 
         loadKnownLocations()
-        if (activityType != ActivityType.INBOUND) {
-            loadProductCache()
+        // Registration needs it too: tags already in `items` are flagged the moment they're read,
+        // so they're never selected and sent just to come back as duplicates.
+        loadProductCache()
+        if (activityType == ActivityType.INBOUND) {
+            loadCatalog()
         }
 
         setContent {
             WarehouseAppTheme {
                 val selectedCount = tagsState.count { it.status.isNullOrEmpty() && it.isSelected }
+                val readyToRegisterCount = tagsState.count { it.status.isNullOrEmpty() && it.productId != null }
 
                 ScanScreen(
                     state = ScanScreenState(
@@ -110,7 +140,8 @@ class ScanActivity : AppCompatActivity() {
                         isRegistrationMode = activityType == ActivityType.INBOUND,
                         selectionModeEnabled = selectionModeEnabled,
                         selectedCount = selectedCount,
-                        bulkRegisterEnabled = selectedCount > 0,
+                        bulkRegisterEnabled = selectedCount > 0 && scanState != ScanState.SENDING,
+                        readyToRegisterCount = readyToRegisterCount,
                     ),
                     callbacks = remember {
                         ScanScreenCallbacks(
@@ -120,10 +151,10 @@ class ScanActivity : AppCompatActivity() {
                             onSend = { sendBatch() },
                             onClear = { resetSession() },
                             onSelectAllToggle = { checked -> onSelectAllToggled(checked) },
-                            onBulkRegisterClick = { showBulkRegisterSheet = true },
+                            onBulkRegisterClick = { openPicker(PickerTarget.Selected) },
                             onTagClick = { tag ->
-                                if (activityType == ActivityType.INBOUND && tag.status.isNullOrEmpty()) {
-                                    if (selectionModeEnabled) toggleTagSelection(tag, !tag.isSelected) else editingTag = tag
+                                if (activityType == ActivityType.INBOUND && tag.status.isNullOrEmpty() && scanState != ScanState.SENDING) {
+                                    if (selectionModeEnabled) toggleTagSelection(tag, !tag.isSelected) else openPicker(PickerTarget.Single(tag))
                                 }
                             },
                             onTagLongPress = { tag -> toggleTagSelection(tag, true) },
@@ -144,19 +175,23 @@ class ScanActivity : AppCompatActivity() {
                     )
                 }
 
-                if (showBulkRegisterSheet) {
-                    BulkRegisterSheet(
-                        selectedCount = selectedCount,
-                        onApply = { sku, name -> applyBulkRegister(sku, name) },
-                        onDismiss = { showBulkRegisterSheet = false },
-                    )
-                }
-
-                editingTag?.let { tag ->
-                    TagEditSheet(
-                        tag = tag,
-                        onSave = { sku, name -> saveTagEdit(tag, sku, name) },
-                        onDismiss = { editingTag = null },
+                pickerTarget?.let { target ->
+                    ProductPickerSheet(
+                        title = when (target) {
+                            PickerTarget.Selected -> "Assign product to $selectedCount tag${if (selectedCount == 1) "" else "s"}"
+                            is PickerTarget.Single -> "Assign product"
+                        },
+                        subtitle = (target as? PickerTarget.Single)?.tag?.epc,
+                        catalog = catalog,
+                        catalogLoading = catalogLoading,
+                        catalogError = catalogError,
+                        selectedProductId = (target as? PickerTarget.Single)?.tag?.productId,
+                        isCreating = isCreatingProduct,
+                        createError = createProductError,
+                        onPick = { product -> assignProduct(target, product) },
+                        onCreate = { sku, part, name, description -> createProductAndAssign(target, sku, part, name, description) },
+                        onRetryCatalog = { loadCatalog() },
+                        onDismiss = { closePicker() },
                     )
                 }
             }
@@ -222,29 +257,96 @@ class ScanActivity : AppCompatActivity() {
         selectionModeEnabled = checked || selectedTags().isNotEmpty()
     }
 
-    // Every registered EPC is exactly one physical unit, so quantity is always 1 per tag —
-    // never entered manually. A SKU's total on-hand count is just how many EPC rows share it.
-    private fun applyBulkRegister(sku: String?, name: String) {
-        val selected = selectedTags()
-        if (selected.isEmpty()) return
-        for (tag in selected) {
-            tag.sku = sku
-            tag.productName = name
-            tag.quantity = 1
-            tag.isSelected = false
-        }
-        touchAllTags()
-        selectionModeEnabled = false
-        showBulkRegisterSheet = false
-        Toast.makeText(this, "Applied to ${selected.size} tag(s)", Toast.LENGTH_SHORT).show()
+    // ---- Product assignment (registration) ----
+
+    private fun openPicker(target: PickerTarget) {
+        createProductError = null
+        if (catalog.isEmpty() && !catalogLoading) loadCatalog()
+        pickerTarget = target
     }
 
-    private fun saveTagEdit(tag: TagRow, sku: String?, name: String?) {
-        tag.sku = sku
-        tag.productName = name
-        tag.quantity = 1
-        touchTag(tag)
-        editingTag = null
+    private fun closePicker() {
+        if (isCreatingProduct) return
+        pickerTarget = null
+        createProductError = null
+    }
+
+    private fun loadCatalog() {
+        catalogLoading = true
+        catalogError = null
+        lifecycleScope.launch {
+            when (val result = repository.fetchCatalog()) {
+                is ApiResult.Success -> {
+                    catalog.clear()
+                    catalog.addAll(result.value)
+                }
+                is ApiResult.Failure -> catalogError = result.message
+            }
+            catalogLoading = false
+        }
+    }
+
+    // Every registered EPC is exactly one physical unit, so quantity is always 1 per tag —
+    // never entered manually. A SKU's total on-hand count is just how many EPC rows share it.
+    private fun assignProduct(target: PickerTarget, product: CatalogProduct) {
+        val tags = when (target) {
+            PickerTarget.Selected -> selectedTags()
+            is PickerTarget.Single -> listOf(target.tag)
+        }
+        if (tags.isEmpty()) {
+            closePicker()
+            return
+        }
+        for (tag in tags) {
+            tag.productId = product.id
+            tag.sku = product.sku
+            tag.productName = product.productName
+            tag.quantity = 1
+            tag.isSelected = false
+            tag.reason = null
+        }
+        touchAllTags()
+        invalidatePendingBatch()
+        if (target == PickerTarget.Selected) selectionModeEnabled = false
+        pickerTarget = null
+        createProductError = null
+        Toast.makeText(this, "${product.sku} assigned to ${tags.size} tag(s)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun createProductAndAssign(target: PickerTarget, sku: String, partNumber: String, name: String, description: String?) {
+        val token = AuthSession.token(this) ?: return requireLogin("Please log in again")
+        if (isCreatingProduct) return
+        isCreatingProduct = true
+        createProductError = null
+        lifecycleScope.launch {
+            val result = repository.createProduct(token, sku, partNumber, name, description)
+            isCreatingProduct = false
+            when (result) {
+                is ApiResult.Success -> {
+                    val product = result.value
+                    catalog.add(product)
+                    catalog.sortBy { it.sku }
+                    assignProduct(target, product)
+                }
+                is ApiResult.Failure -> {
+                    if (result.authRequired) requireLogin(result.message) else createProductError = result.message
+                }
+            }
+        }
+    }
+
+    private fun invalidatePendingBatch() {
+        pendingBatchId = null
+    }
+
+    private fun requireLogin(message: String) {
+        LoginActivity.signOut(this, message)
+        finish()
+    }
+
+    private fun readerId(): String {
+        val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        return "${Build.MODEL}-${androidId.takeLast(6)}".take(64)
     }
 
     // ---- Location ----
@@ -368,14 +470,53 @@ class ScanActivity : AppCompatActivity() {
     private fun onNewTagDetected(epc: String, rssi: Int) {
         if (tagsMap.containsKey(epc)) return
         val newTag = TagRow(epc = epc, readCount = 1, latestRssi = rssi, strongestRssi = rssi)
+        // tagsMap remembers every EPC read (so it's never processed twice); tagsState is what's shown.
         tagsMap[epc] = newTag
-        tagsState.add(newTag)
 
-        if (activityType != ActivityType.INBOUND) {
+        if (activityType == ActivityType.INBOUND) {
+            tagsState.add(newTag)
+            classifyForRegistration(newTag)
+        } else {
+            // Record activity only works on registered items, so a tag stays hidden until the
+            // lookup confirms it's in `items`. Unregistered tags nearby are never shown or sent.
             newTag.lookupState = LookupState.PENDING
             lookupTag(newTag)
         }
         totalTagsText = "Total Tags: ${tagsState.size}"
+    }
+
+    /** Record mode: copy the item's details onto the tag and put it on screen. */
+    private fun showRegisteredTag(tag: TagRow, product: ProductLookup) {
+        tag.lookupState = LookupState.FOUND
+        tag.sku = product.sku
+        tag.productName = product.productName
+        tag.quantity = product.quantity
+        tag.location = product.location
+        if (tagsState.none { it.epc == tag.epc }) tagsState.add(tag)
+        totalTagsText = "Total Tags: ${tagsState.size}"
+    }
+
+    /**
+     * Registration mode: flag tags that can't or needn't be registered as soon as they're read, so
+     * they're not selectable. Only tags still without a status are touched (never a send result).
+     */
+    private fun classifyForRegistration(tag: TagRow) {
+        if (!tag.status.isNullOrEmpty()) return
+        if (!isRegistrableEpc(tag.epc)) {
+            tag.status = TagStatus.INVALID_EPC
+            tag.reason = "Not a 96-bit EPC (${tag.epc.length} hex chars), so it can't be registered"
+            return
+        }
+        val existing = if (productCacheReady) productCache[tag.epc] else null
+        if (existing != null) {
+            tag.status = TagStatus.REGISTERED
+            tag.productId = null
+            tag.sku = existing.sku
+            tag.productName = existing.productName
+            tag.quantity = 1
+            tag.location = existing.location
+            tag.isSelected = false
+        }
     }
 
     private fun loadProductCache() {
@@ -386,10 +527,15 @@ class ScanActivity : AppCompatActivity() {
                     productCacheReady = true
                     // Tags already read before the cache landed were left PENDING via the
                     // per-tag fallback below — resolve them instantly now that it's here.
-                    for (tag in tagsState) {
-                        if (tag.lookupState == LookupState.PENDING) applyCachedLookup(tag)
+                    if (activityType == ActivityType.INBOUND) {
+                        for (tag in tagsState) classifyForRegistration(tag)
+                    } else {
+                        for (tag in tagsMap.values) {
+                            if (tag.lookupState == LookupState.PENDING) applyCachedLookup(tag)
+                        }
                     }
                     touchAllTags()
+                    if (activityType == ActivityType.INBOUND && selectedTags().isEmpty()) selectionModeEnabled = false
                 }
                 is ApiResult.Failure -> Unit // per-tag fallback in lookupTag still works
             }
@@ -399,13 +545,9 @@ class ScanActivity : AppCompatActivity() {
     private fun applyCachedLookup(tag: TagRow) {
         val product = productCache[tag.epc]
         if (product != null) {
-            tag.lookupState = LookupState.FOUND
-            tag.sku = product.sku
-            tag.productName = product.productName
-            tag.quantity = product.quantity
-            tag.location = product.location
+            showRegisteredTag(tag, product)
         } else {
-            tag.lookupState = LookupState.NOT_FOUND
+            tag.lookupState = LookupState.NOT_FOUND // unregistered: stays hidden
         }
     }
 
@@ -419,19 +561,11 @@ class ScanActivity : AppCompatActivity() {
             when (val result = repository.lookupProduct(tag.epc)) {
                 is ApiResult.Success -> {
                     val product = result.value
-                    if (product != null) {
-                        tag.lookupState = LookupState.FOUND
-                        tag.sku = product.sku
-                        tag.productName = product.productName
-                        tag.quantity = product.quantity
-                        tag.location = product.location
-                    } else {
-                        tag.lookupState = LookupState.NOT_FOUND
-                    }
+                    if (product != null) showRegisteredTag(tag, product) else tag.lookupState = LookupState.NOT_FOUND
                 }
-                is ApiResult.Failure -> {
-                    tag.lookupState = LookupState.NOT_FOUND
-                }
+                // Network hiccup: leave it PENDING (hidden) so the full cache resolves it when it lands,
+                // instead of wrongly treating a registered tag as unregistered.
+                is ApiResult.Failure -> Unit
             }
             touchAllTags()
         }
@@ -455,27 +589,31 @@ class ScanActivity : AppCompatActivity() {
         if (!validateFields()) return
 
         if (activityType == ActivityType.INBOUND) {
-            val missing = tagsState.any { it.sku.isNullOrEmpty() || it.productName.isNullOrEmpty() }
-            if (missing) {
-                statusText = "Status: Fill SKU/Name for all tags before sending"
-                return
-            }
+            registerBatch()
+            return
         }
 
-        updateUiState(ScanState.SENDING)
+        val token = AuthSession.token(this) ?: return requireLogin("Please log in to record activity")
         val location = selectedLocation()
         val sendCount = tagsState.size
+        val batchId = pendingBatchId ?: UUID.randomUUID().toString().also { pendingBatchId = it }
 
+        updateUiState(ScanState.SENDING)
         sendNotice = SendNoticeUi("Sending $sendCount tag(s) to database...", ChipTone.Info)
-        Toast.makeText(this, "Sending $sendCount tag(s) to database...", Toast.LENGTH_SHORT).show()
 
         lifecycleScope.launch {
-            when (val result = repository.submitActivityBatch(activityType, location, tagsState.toList())) {
+            when (val result = repository.submitActivityBatch(token, batchId, activityType, location, tagsState.toList(), readerId())) {
                 is ApiResult.Success -> {
+                    pendingBatchId = null
                     applyResponse(result.value)
                     updateUiState(ScanState.SUCCESS)
                 }
                 is ApiResult.Failure -> {
+                    if (result.authRequired) {
+                        requireLogin(result.message)
+                        return@launch
+                    }
+                    // pendingBatchId is kept so retrying Send reuses the same idempotent batch id.
                     statusText = "Status: SEND FAILED - ${result.message}"
                     sendNotice = SendNoticeUi("Not sent to database — ${result.message}", ChipTone.Error)
                     Toast.makeText(this@ScanActivity, "Send failed: ${result.message}", Toast.LENGTH_LONG).show()
@@ -483,6 +621,89 @@ class ScanActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Registers every unsent tag that has a product assigned, in one RPC / one DB transaction. Tags
+     * read but left without a product (stray tags picked up nearby) are simply not sent.
+     */
+    private fun registerBatch() {
+        if (scanState == ScanState.SCANNING || scanState == ScanState.SENDING) return
+        val token = AuthSession.token(this) ?: return requireLogin("Please log in to register tags")
+        val location = selectedLocation() ?: return
+        val ready = tagsState.filter { it.status.isNullOrEmpty() && it.productId != null }
+        if (ready.isEmpty()) {
+            statusText = "Status: Assign a product to at least one tag first"
+            return
+        }
+        val skipped = tagsState.count { it.status.isNullOrEmpty() && it.productId == null }
+        val batchId = pendingBatchId ?: UUID.randomUUID().toString().also { pendingBatchId = it }
+
+        updateUiState(ScanState.SENDING)
+        sendNotice = SendNoticeUi("Registering ${ready.size} tag(s)…", ChipTone.Info)
+
+        lifecycleScope.launch {
+            when (val result = repository.registerItems(token, batchId, location, ready, readerId())) {
+                is ApiResult.Success -> {
+                    pendingBatchId = null
+                    applyRegisterResponse(result.value, skipped, location)
+                    updateUiState(ScanState.SUCCESS)
+                }
+                is ApiResult.Failure -> {
+                    if (result.authRequired) {
+                        requireLogin(result.message)
+                        return@launch
+                    }
+                    // pendingBatchId is kept: tapping Register again retries the same batch, and if
+                    // the first attempt actually committed the server just replays its result.
+                    statusText = "Status: REGISTER FAILED - ${result.message}"
+                    sendNotice = SendNoticeUi("Not registered — ${result.message}", ChipTone.Error)
+                    Toast.makeText(this@ScanActivity, "Register failed: ${result.message}", Toast.LENGTH_LONG).show()
+                    updateUiState(ScanState.ERROR)
+                }
+            }
+        }
+    }
+
+    private fun applyRegisterResponse(result: BatchSubmitResult, skipped: Int, location: String) {
+        val updatedCache = productCache.toMutableMap()
+        for (item in result.items) {
+            val tag = tagsMap[item.epc] ?: continue
+            tag.status = item.status
+            tag.reason = if (item.status == TagStatus.ACCEPTED) null else item.reason
+            tag.isSelected = false
+            // For duplicates the server reports what the tag is *actually* registered as.
+            if (!item.sku.isNullOrEmpty()) tag.sku = item.sku
+            if (!item.productName.isNullOrEmpty()) tag.productName = item.productName
+            if (item.status == TagStatus.ACCEPTED) {
+                tag.location = location
+                updatedCache[item.epc] = ProductLookup(
+                    sku = tag.sku.orEmpty(),
+                    productName = tag.productName.orEmpty(),
+                    quantity = 1,
+                    location = location,
+                    status = "available",
+                )
+            }
+        }
+        productCache = updatedCache
+        touchAllTags()
+        selectionModeEnabled = false
+
+        val parts = buildList {
+            add("${result.acceptedCount} registered")
+            if (result.duplicateCount > 0) add("${result.duplicateCount} already registered")
+            if (result.invalidCount > 0) add("${result.invalidCount} invalid")
+            if (skipped > 0) add("$skipped without product not sent")
+        }
+        val summary = parts.joinToString(" · ")
+        totalTagsText = "Total Tags: ${tagsState.size} | $summary"
+        statusText = "Status: SUCCESS"
+        sendNotice = SendNoticeUi(
+            "Saved to database at $location — $summary",
+            if (result.rejectedCount == 0) ChipTone.Success else ChipTone.Warning,
+        )
+        Toast.makeText(this, summary, Toast.LENGTH_LONG).show()
     }
 
     private fun applyResponse(result: BatchSubmitResult) {
@@ -515,6 +736,7 @@ class ScanActivity : AppCompatActivity() {
         seenEpcs.clear()
         totalRawReads = 0
         selectionModeEnabled = false
+        invalidatePendingBatch()
         totalTagsText = "Total Tags: 0"
         sendNotice = null
         updateUiState(ScanState.READY)
