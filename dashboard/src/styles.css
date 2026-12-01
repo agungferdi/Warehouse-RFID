@@ -1,0 +1,752 @@
+/* ---------------------------------------------------------------------------------------------
+   Tokens. Palette from warehouse signage: concrete floor, ink, floor-tape yellow (bay markings
+   only), and three status colours that carry all the meaning on the page.
+   --------------------------------------------------------------------------------------------- */
+:root {
+  --concrete: #e9edf1;
+  --surface: #f8fafc;
+  --ink: #1b2836;
+  --ink-soft: #52606f;
+  --rule: #cfd7df;
+  --tape: #f2c511;
+
+  --stock: #16936b;
+  --out: #3767d6;
+  --missing: #e3a008;
+  --pending: #9aa7b4;
+  --void: #c3cbd3;
+
+  --display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --body: "Barlow", system-ui, sans-serif;
+
+  /* Type scale, ratio ~1.25 from a 16px base. */
+  --t-sm: 0.8125rem;
+  --t-base: 1rem;
+  --t-md: 1.25rem;
+  --t-lg: 1.75rem;
+  --t-xl: 3rem;
+
+  --radius: 6px;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--concrete);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: var(--t-base);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--out);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Buttons ------------------------------------------------------------------------------- */
+.btn {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.4rem 0.9rem;
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-weight: 500;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--ink-soft);
+}
+.btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.btn-primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+  padding: 0.65rem 1rem;
+}
+.btn-primary:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: #2a3b4d;
+}
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-soft);
+}
+
+/* ---- Top bar ------------------------------------------------------------------------------- */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--t-md);
+  letter-spacing: 0.01em;
+}
+/* A short length of floor tape: the one place the yellow appears outside the bays. */
+.brand-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  background: repeating-linear-gradient(135deg, var(--tape) 0 5px, var(--ink) 5px 10px);
+}
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.updated {
+  color: var(--ink-soft);
+  font-size: var(--t-sm);
+  font-variant-numeric: tabular-nums;
+}
+.who {
+  font-weight: 600;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--rule);
+}
+
+/* ---- Layout -------------------------------------------------------------------------------- */
+.content {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 4vw, 2.5rem) clamp(1rem, 4vw, 2.5rem) 4rem;
+  display: grid;
+  gap: 3rem;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: 3rem;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.loading,
+.empty {
+  color: var(--ink-soft);
+}
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--missing);
+  background: var(--surface);
+}
+
+/* ---- Floor (hero) -------------------------------------------------------------------------- */
+.floor-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+.floor h1 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-xl);
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+.lede {
+  color: var(--ink-soft);
+  margin-top: 0.5rem;
+  max-width: 60ch;
+}
+.attention {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+  font-weight: 500;
+}
+.attention li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.bays {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1.25rem;
+}
+
+/* A bay is a marked-out patch of floor: four L-shaped corners of floor tape. */
+.bay {
+  --corner: 18px;
+  --tape-w: 4px;
+  position: relative;
+  padding: 1.1rem 1.2rem 1.25rem;
+  background:
+    linear-gradient(var(--tape), var(--tape)) top left / var(--corner) var(--tape-w),
+    linear-gradient(var(--tape), var(--tape)) top left / var(--tape-w) var(--corner),
+    linear-gradient(var(--tape), var(--tape)) top right / var(--corner) var(--tape-w),
+    linear-gradient(var(--tape), var(--tape)) top right / var(--tape-w) var(--corner),
+    linear-gradient(var(--tape), var(--tape)) bottom left / var(--corner) var(--tape-w),
+    linear-gradient(var(--tape), var(--tape)) bottom left / var(--tape-w) var(--corner),
+    linear-gradient(var(--tape), var(--tape)) bottom right / var(--corner) var(--tape-w),
+    linear-gradient(var(--tape), var(--tape)) bottom right / var(--tape-w) var(--corner),
+    var(--surface);
+  background-repeat: no-repeat;
+}
+/* Items nobody has placed yet: no tape, a dashed outline — the floor hasn't been marked. */
+.bay-unplaced {
+  background: transparent;
+  outline: 1.5px dashed var(--pending);
+  outline-offset: -1.5px;
+}
+.bay-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.bay h2 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-lg);
+  line-height: 1.1;
+}
+.bay-count {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-lg);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+.bay-breakdown {
+  color: var(--ink-soft);
+  font-size: var(--t-sm);
+  margin: 0.15rem 0 0.9rem;
+  min-height: 1.2em;
+}
+
+.dots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.dots li {
+  display: contents;
+}
+.dot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+.dot:hover,
+.dot-active {
+  transform: scale(1.3);
+}
+.dot-active {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink);
+}
+.dot-available {
+  background: var(--stock);
+}
+.dot-checked_out {
+  background: var(--out);
+}
+.dot-missing {
+  background: var(--missing);
+}
+.dot-pending {
+  background: var(--pending);
+}
+.dot-void {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--void);
+}
+
+/* The one orchestrated moment: dots light up in turn, like tags answering a reader. */
+.dot-read {
+  animation: tag-read 320ms cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+}
+@keyframes tag-read {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot-read {
+    animation: none;
+  }
+  .dot {
+    transition: none;
+  }
+}
+
+/* ---- Inspector ----------------------------------------------------------------------------- */
+.inspector {
+  margin-top: 1.25rem;
+  min-height: 3.5rem;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+}
+.inspector-hint {
+  color: var(--ink-soft);
+}
+.inspected {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2.25rem;
+  align-items: baseline;
+}
+.inspected dt {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+}
+.inspected dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 500;
+}
+.inspected-main {
+  flex: 1 1 240px;
+}
+.inspected-name {
+  font-weight: 600 !important;
+  font-size: var(--t-md);
+}
+.inspected-sub {
+  color: var(--ink-soft);
+  font-weight: 400 !important;
+  font-size: var(--t-sm);
+}
+.epc {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+/* ---- Status bar ---------------------------------------------------------------------------- */
+.status {
+  margin-top: 1.25rem;
+}
+.status-bar {
+  display: flex;
+  gap: 3px;
+  height: 12px;
+}
+.status-seg {
+  border-radius: 2px;
+  min-width: 6px;
+}
+.status-legend {
+  list-style: none;
+  margin: 0.7rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.75rem;
+  color: var(--ink-soft);
+}
+.status-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.status-count {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.swatch-available {
+  background: var(--stock);
+}
+.swatch-checked_out {
+  background: var(--out);
+}
+.swatch-missing {
+  background: var(--missing);
+}
+.swatch-pending {
+  background: var(--pending);
+}
+.swatch-void {
+  background: var(--void);
+}
+.swatch-unplaced {
+  border: 1.5px dashed var(--ink-soft);
+}
+
+/* ---- Panels (products, activity) ----------------------------------------------------------- */
+.panel-title {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-lg);
+  padding-bottom: 0.6rem;
+  border-bottom: 2px solid var(--ink);
+  margin-bottom: 0.25rem;
+}
+
+.products {
+  width: 100%;
+  border-collapse: collapse;
+}
+.products th,
+.products td {
+  text-align: left;
+  padding: 0.7rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+}
+.products thead th {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.products th:first-child,
+.products td:first-child {
+  padding-left: 0;
+}
+.product-name {
+  display: block;
+  font-weight: 600;
+}
+.product-sku {
+  display: block;
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+}
+.num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  width: 5.5rem;
+}
+.num.zero {
+  color: var(--void);
+}
+.num-missing {
+  color: #a26f00;
+  font-weight: 600;
+}
+.num-total {
+  font-weight: 600;
+}
+
+.day {
+  margin-top: 1rem;
+}
+.day-label {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-bottom: 0.25rem;
+}
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.feed li {
+  display: grid;
+  grid-template-columns: 3.25rem 1fr;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.feed time {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--t-sm);
+  padding-top: 0.1rem;
+}
+.feed strong {
+  font-weight: 600;
+}
+
+/* ---- Login --------------------------------------------------------------------------------- */
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+}
+.login-card {
+  width: min(100%, 380px);
+  display: grid;
+  gap: 1rem;
+  padding: 2rem 1.75rem 1.75rem;
+  background: var(--surface);
+  border-top: 6px solid var(--tape);
+}
+.login-card h1 {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 2.25rem;
+  line-height: 1;
+}
+.login-card .lede {
+  margin-top: -0.4rem;
+}
+.login-card label {
+  display: grid;
+  gap: 0.3rem;
+  font-size: var(--t-sm);
+  font-weight: 600;
+}
+.login-card input {
+  font: inherit;
+  font-size: var(--t-base);
+  font-weight: 400;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: #fff;
+  color: var(--ink);
+}
+.login-card input:focus-visible {
+  outline-offset: 0;
+  border-color: var(--out);
+}
+.form-error {
+  color: #a3341d;
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
+
+.feed-more {
+  margin-top: 1rem;
+  width: 100%;
+}
+.feed li {
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: start;
+}
+.feed-products {
+  color: var(--ink-soft);
+  font-size: var(--t-sm);
+}
+.btn-small {
+  padding: 0.2rem 0.6rem;
+  font-size: var(--t-sm);
+}
+
+/* ---- Session details pop-up ---------------------------------------------------------------- */
+.details {
+  width: min(760px, calc(100vw - 2rem));
+  max-height: calc(100vh - 3rem);
+  padding: 0;
+  border: 0;
+  border-top: 6px solid var(--tape);
+  background: var(--surface);
+  color: var(--ink);
+}
+.details::backdrop {
+  background: rgb(27 40 54 / 0.45);
+}
+.details-inner {
+  padding: 1.5rem 1.5rem 1.25rem;
+}
+.details-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.details-head h2 {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-lg);
+  line-height: 1.1;
+}
+.details-sub {
+  color: var(--ink-soft);
+  margin-top: 0.35rem;
+  max-width: 60ch;
+}
+.details-products {
+  list-style: none;
+  margin: 1.25rem 0 0.5rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.5rem;
+}
+.details-count {
+  font-family: var(--display);
+  font-weight: 600;
+  font-size: var(--t-md);
+  font-variant-numeric: tabular-nums;
+  margin-right: 0.2rem;
+}
+.details-table-wrap {
+  overflow-x: auto;
+}
+.details-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.details-table th,
+.details-table td {
+  text-align: left;
+  padding: 0.6rem 0.5rem;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 400;
+  vertical-align: top;
+}
+.details-table thead th {
+  font-size: var(--t-sm);
+  color: var(--ink-soft);
+}
+.details-table th:first-child,
+.details-table td:first-child {
+  padding-left: 0;
+}
+.details-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+.details-table .epc {
+  white-space: nowrap;
+  font-size: var(--t-sm);
+}
+.details-epc-inline {
+  display: none !important;
+}
+/* Phone: no room for a Tag column, so the tag number moves under the product name. */
+@media (max-width: 560px) {
+  .details-inner {
+    padding: 1.25rem 1rem 1rem;
+  }
+  .details-col-tag {
+    display: none;
+  }
+  .details-epc-inline {
+    display: block !important;
+    font-size: 0.75rem;
+  }
+  .details-status {
+    display: inline;
+    white-space: normal;
+  }
+  .details-status .swatch {
+    margin-right: 0.35rem;
+    vertical-align: 1px;
+  }
+}
+
+@media (max-width: 560px) {
+  .topbar {
+    flex-wrap: wrap;
+    row-gap: 0.5rem;
+  }
+  .topbar-right {
+    width: 100%;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .who {
+    padding-left: 0;
+    border-left: 0;
+    margin-left: auto;
+  }
+  .floor h1 {
+    font-size: 2.25rem;
+  }
+  /* Two bays per row on a phone instead of a long single column of mostly-empty bays. */
+  .bays {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .bay {
+    --corner: 14px;
+    padding: 0.85rem 0.85rem 0.95rem;
+  }
+  .bay h2,
+  .bay-count {
+    font-size: var(--t-md);
+  }
+  .dot {
+    width: 14px;
+    height: 14px;
+  }
+  /* Let the product name take the room; the counts only need their own width. */
+  .num {
+    width: auto;
+    padding-left: 0.35rem !important;
+    padding-right: 0.35rem !important;
+  }
+  .products thead th {
+    white-space: nowrap;
+  }
+}
